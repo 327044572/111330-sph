@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' https: data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <title>视频号下载</title>
+  <link rel="stylesheet" href="../kit/ui/kit.css">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body class="kit">
+  <header class="kit-header">
+    <div class="kit-brand">
+      <img src="../icon.png" alt="">
+      <h1 data-kit-text="title">视频号下载</h1>
+      <span class="kit-muted" data-kit-text="version"></span>
+    </div>
+    <nav class="kit-tabs">
+      <button class="kit-tab active" data-view="videos">视频下载</button>
+      <button class="kit-tab" data-view="lives">直播录制</button>
+      <button class="kit-tab" data-view="jobs">任务 <span class="kit-count kit-hidden" id="job-count"></span></button>
+      <button class="kit-tab" data-view="history">历史</button>
+      <button class="kit-tab" data-view="settings">设置</button>
+    </nav>
+    <div class="kit-header-actions">
+      <button class="kit-btn sm primary" id="btn-browser">打开视频号</button>
+      <button class="kit-btn sm ghost" data-kit="open-dir">打开下载目录</button>
+    </div>
+  </header>
+
+  <main class="kit-main">
+    <!-- 视频下载 -->
+    <section class="kit-view active" id="view-videos">
+      <div class="kit-card">
+        <div class="kit-card-body">
+          <div class="urlbar">
+            <button class="kit-btn icon" id="btn-back" type="button" title="后退" disabled>‹</button>
+            <button class="kit-btn icon" id="btn-forward" type="button" title="前进" disabled>›</button>
+            <button class="kit-btn icon" id="btn-reload" type="button" title="刷新" disabled>⟳</button>
+            <input class="kit-input" id="link" type="text" spellcheck="false"
+                   placeholder="粘贴视频号分享链接或页面地址，回车打开；也可以直接点右上角「打开视频号」">
+            <button class="kit-btn primary" id="btn-open-link" type="button">打开链接</button>
+            <button class="kit-btn ghost" id="btn-focus" type="button" disabled>浏览窗口</button>
+          </div>
+          <div class="statusline">
+            <span class="kit-badge" id="browser-badge">未打开</span>
+            <span class="kit-muted kit-ellipsis" id="browser-title"></span>
+            <span class="kit-spacer"></span>
+            <span class="errline kit-hidden" id="browser-error"></span>
+          </div>
+          <p class="hint kit-muted">
+            视频号页面在单独的浏览窗口里打开（插件不能内嵌网页）。在网页里播放视频或进入直播间，
+            视频和直播流会自动出现在下面。加密视频需要页面上拿到解密密钥，所以请先在网页里点开播放。
+            分享短链解析不通时，去设置页开「抓包模式」，让微信客户端播放一次即可抓到。
+          </p>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header tools-row">
+          <strong>已发现的视频</strong>
+          <span class="kit-muted" id="video-count">0 条</span>
+          <span class="kit-spacer"></span>
+          <button class="kit-btn sm ghost" id="btn-clear">清空列表</button>
+        </div>
+        <div class="list" id="video-list"></div>
+      </div>
+    </section>
+
+    <!-- 直播录制 -->
+    <section class="kit-view" id="view-lives">
+      <div class="kit-card">
+        <div class="kit-card-header tools-row">
+          <strong>直播流</strong>
+          <span class="kit-muted" id="live-count">0 条</span>
+          <span class="kit-spacer"></span>
+          <span class="kit-muted">录制用 ffmpeg 直接拉流，需要先安装组件</span>
+        </div>
+        <div class="list" id="live-list"></div>
+      </div>
+    </section>
+
+    <!-- 任务 -->
+    <section class="kit-view" id="view-jobs">
+      <div id="jobs"></div>
+    </section>
+
+    <!-- 历史 -->
+    <section class="kit-view" id="view-history">
+      <div id="history"></div>
+    </section>
+
+    <!-- 设置 -->
+    <section class="kit-view" id="view-settings">
+      <div class="kit-card">
+        <div class="kit-card-header"><strong>保存位置</strong></div>
+        <div class="kit-card-body">
+          <div class="kit-row">
+            <input class="kit-input kit-grow" data-setting="downloadDir" placeholder="留空则使用客户端分配的下载目录">
+            <button class="kit-btn sm ghost" data-pick-dir="downloadDir">选择文件夹</button>
+            <button class="kit-btn sm ghost" data-kit="open-dir">打开</button>
+          </div>
+          <p class="kit-muted">视频保存在「视频号」子目录，直播录制保存在「直播录制」子目录。</p>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><strong>解密</strong></div>
+        <div class="kit-card-body">
+          <div class="kit-row">
+            <label class="field">
+              <span>密钥流写法</span>
+              <select class="kit-select" data-setting="streamVariant">
+                <option value="">自动识别（推荐）</option>
+                <option value="be">大端顺序</option>
+                <option value="le">小端顺序</option>
+                <option value="rev">大端反转</option>
+                <option value="revle">小端反转</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>加密长度（字节）</span>
+              <input class="kit-input" type="number" min="0" step="1024" data-setting="encLimit">
+            </label>
+          </div>
+          <p class="kit-muted">
+            视频号只加密文件前 128KB（131072 字节），默认自动试出正确的写法；页面响应带 X-enclen 时优先用它。
+            解密失败再来改这里。
+          </p>
+          <div class="kit-muted" id="debug-state"></div>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header tools-row">
+          <strong>抓包模式（分享短链用）</strong>
+          <span class="kit-spacer"></span>
+          <span class="kit-badge" id="sniff-badge">未启动</span>
+        </div>
+        <div class="kit-card-body">
+          <div class="kit-row">
+            <label class="field">
+              <span>代理端口</span>
+              <input class="kit-input" type="number" min="1024" max="65535" step="1" data-setting="snifferPort">
+            </label>
+            <button class="kit-btn sm primary" id="btn-sniff-toggle" type="button">启动抓包</button>
+            <button class="kit-btn sm ghost" id="btn-install-ca" type="button">安装根证书</button>
+            <button class="kit-btn sm ghost" id="btn-ca-status" type="button">检查证书</button>
+          </div>
+          <p class="kit-muted" id="sniff-address">代理地址：127.0.0.1:8899</p>
+          <ol class="sniff-steps kit-muted">
+            <li>点「启动抓包」。第一次用先点「安装根证书」，系统弹的确认框点「是」。</li>
+            <li>系统代理会由插件自动指到上面这个地址，并记下原值；微信不用再单独设置。</li>
+            <li>点右上角「打开视频号」，在插件自己的浏览窗口里刷那条视频，播几秒
+              （播放器一启动就会把地址和密钥交给插件）。</li>
+            <li>窗口是抓包之前就打开的，在里面按一下 F5 让页面重新加载一次
+              （抓包脚本只在页面加载时装进去；只切换列表不会重新加载）。</li>
+            <li>抓到后这里会提示，回「视频下载」就能直接下载这条。</li>
+            <li>用完点「停止抓包」，系统代理会自动还原。</li>
+          </ol>
+          <p class="kit-muted sniff-note">
+            要用插件自己的「打开视频号」窗口：微信 4.x 自带的视频号面板不走系统代理，
+            抓包脚本装不进去，在微信里直接看是抓不到的。
+          </p>
+          <p class="kit-muted sniff-note">
+            只解密视频号相关的域名（qq.com / qpic.cn / gtimg.com / tencent.com），其它流量原样转发。
+            证书是本机现生成的，不上传也不共用；抓包期间不要拿它访问网银之类的站点。
+          </p>
+          <div class="kit-muted" id="sniff-result"></div>
+          <p class="sniff-hint kit-hidden" id="sniff-hint">
+            还没收到视频号页面的回传。页面要重新加载一次才会装上抓包脚本：
+            在「打开视频号」的窗口里按一下 F5（或关掉窗口再重新打开）。
+          </p>
+        </div>
+      </div>
+
+      <div class="kit-card">
+        <div class="kit-card-header"><strong>组件</strong></div>
+        <div class="kit-card-body">
+          <div id="tools"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="../kit/ui/kit.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

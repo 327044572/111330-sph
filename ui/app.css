@@ -1,0 +1,160 @@
+/* 视频号下载插件自己的样式：只补底座没有的列表和地址栏 */
+
+.urlbar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.urlbar .kit-input {
+  flex: 1;
+  min-width: 120px;
+}
+
+.statusline {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+.errline {
+  color: #b91c1c;
+  font-size: 12px;
+}
+
+.hint {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.tools-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 12px;
+}
+
+.item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  background: #fff;
+}
+
+.thumb {
+  position: relative;
+  flex: none;
+  width: 96px;
+  height: 54px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #f1f5f9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.thumb.empty::after {
+  content: '🎬';
+  font-size: 20px;
+  opacity: .45;
+}
+
+.thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.item-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+
+.item-url {
+  font-size: 11px;
+}
+
+.item-actions {
+  flex: none;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #475569;
+}
+
+@media (max-width: 760px) {
+  .item {
+    flex-wrap: wrap;
+  }
+
+  .item-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}
+
+/* 抓包模式说明 */
+.sniff-steps {
+  margin: 8px 0 6px;
+  padding-left: 20px;
+  font-size: 12px;
+  line-height: 1.7;
+}
+
+.sniff-note {
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+/* 「页面还没重新加载」的提示：要显眼一点，不然用户会以为抓包坏了 */
+.sniff-hint {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: #fff7e6;
+  border: 1px solid #ffd591;
+  color: #ad6800;
+  font-size: 12px;
+  line-height: 1.6;
+}
