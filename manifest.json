@@ -1,7 +1,7 @@
 {
   "id": "com.111330.sph",
   "name": "视频号下载",
-  "version": "1.0.11",
+  "version": "1.0.13",
   "description": "下载微信视频号视频与封面、录制视频号直播，浏览窗口里播放什么就抓什么",
   "author": "111330",
   "standalone": true,

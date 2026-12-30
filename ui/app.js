@@ -62,6 +62,27 @@
     return select;
   }
 
+  function keyBadge(video) {
+    const ks = video.keyState
+      || (video.encrypted === false ? 'plain' : (video.hasKey ? 'ready' : ((video.encrypted === true || video.encLimit) ? 'missing' : 'unknown')));
+    if (ks === 'plain') {
+      return el('span', { class: 'kit-badge ok', title: '未加密视频（明文直下），无需解密密钥，可直接下载播放' }, '无需密钥');
+    }
+    if (ks === 'ready') {
+      return el('span', { class: 'kit-badge ok', title: '已获取解密密钥，下载时自动解密' }, '可解密');
+    }
+    if (ks === 'missing') {
+      return el('span', {
+        class: 'kit-badge warn',
+        title: '该视频已加密且暂未拿到解密密钥；请先在「打开视频号」浏览窗口点开播放，或开启设置页「抓包模式」后按 F5 刷新页面获取密钥'
+      }, '缺密钥');
+    }
+    return el('span', {
+      class: 'kit-badge info',
+      title: '暂未确认是否加密，可直接点下载；若为未加密视频将直接保存，若已加密请先在浏览窗口播放获取密钥'
+    }, '待检测');
+  }
+
   function videoCard(video) {
     const select = qualitySelect(video);
     const download = el('button', { class: 'kit-btn sm primary', type: 'button' }, '下载');
@@ -82,10 +103,10 @@
         el('div', { class: 'item-title', title: video.title }, video.title),
         el('div', { class: 'item-meta' },
           video.author ? el('span', { class: 'kit-muted' }, video.author) : null,
-          video.hasKey
-            ? el('span', { class: 'kit-badge ok' }, '可解密')
-            : el('span', { class: 'kit-badge warn' }, '缺密钥'),
-          video.encLimit ? el('span', { class: 'kit-muted' }, `加密 ${Math.round(video.encLimit / 1024)}KB`) : null
+          keyBadge(video),
+          (video.keyState !== 'plain' && video.encLimit)
+            ? el('span', { class: 'kit-muted' }, `加密 ${Math.round(video.encLimit / 1024)}KB`)
+            : null
         ),
         el('div', { class: 'item-url kit-muted kit-ellipsis', title: video.url }, video.url)
       ),

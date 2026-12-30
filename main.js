@@ -46,6 +46,7 @@ const state = {
   videos: new Map(),
   lives: new Map(),
   encLimits: new Map(),
+  plainIds: new Set(),
   recording: new Map(),
   browser: {
     win: null,
@@ -119,7 +120,23 @@ function pickLink(text) {
   return '';
 }
 
+/**
+ * 推导条目的密钥/加密状态，供界面展示：
+ * - 'plain'   已确认为未加密/明文视频（无需密钥，可直接下载播放）
+ * - 'ready'   已拿到解密密钥（可解密）
+ * - 'missing' 已确认加密但缺少解密密钥（缺密钥）
+ * - 'unknown' 暂未确认是否加密（可直接尝试下载，下载时会自动检测文件头）
+ */
+function keyStateOf(item) {
+  if (!item) return 'unknown';
+  if (item.encrypted === false) return 'plain';
+  if (item.decodeKey) return 'ready';
+  if (item.encrypted === true || (Number(item.encLimit) || 0) > 0) return 'missing';
+  return 'unknown';
+}
+
 function viewVideo(item) {
+  const keyState = keyStateOf(item);
   return {
     id: item.id,
     title: item.title,
@@ -128,7 +145,10 @@ function viewVideo(item) {
     url: item.url,
     live: false,
     hasKey: !!item.decodeKey,
+    encrypted: item.encrypted === true ? true : (item.encrypted === false ? false : null),
+    keyState,
     encLimit: item.encLimit || 0,
+    from: item.from || '',
     specs: (item.specs || []).map((spec) => ({ format: spec.format, label: finder.specLabel(spec) })),
     at: item.at
   };
@@ -488,6 +508,36 @@ function trim() {
   dropOldest(state.lives, MAX_LIVES);
 }
 
+function deriveEncrypted(video, prev, encLimit, headerPlain) {
+  const key = (video && video.decodeKey) || (prev && prev.decodeKey) || '';
+  if (encLimit > 0) return true;
+  if (key) return prev && prev.encrypted === false ? false : true;
+  if (headerPlain) return false;
+  if (typeof video.encrypted === 'boolean') return video.encrypted;
+  if (prev && typeof prev.encrypted === 'boolean') return prev.encrypted;
+  if (video.from === 'share' || (prev && prev.from === 'share')) return false;
+  return null;
+}
+
+function syncMediaEncryption(mediaId, encLen, encrypted) {
+  if (!mediaId) return false;
+  let changed = false;
+  for (const video of state.videos.values()) {
+    if (!video) continue;
+    const matched = video.id === mediaId || (video.url && finder.identity(video.url) === mediaId);
+    if (!matched) continue;
+    if (encrypted) {
+      if (video.encLimit !== encLen) { video.encLimit = encLen; changed = true; }
+      if (video.encrypted !== true) { video.encrypted = true; changed = true; }
+    } else if (!video.decodeKey) {
+      if (video.encLimit !== 0) { video.encLimit = 0; changed = true; }
+      if (video.encrypted !== false) { video.encrypted = false; changed = true; }
+    }
+  }
+  if (changed) emitItems();
+  return changed;
+}
+
 function ingest(result) {
   if (!result) return;
   let changed = false;
@@ -495,9 +545,16 @@ function ingest(result) {
   for (const video of result.videos || []) {
     if (!video || !video.id) continue;
     const prev = state.videos.get(video.id);
-    const encLimit = state.encLimits.get(video.id) || (prev && prev.encLimit) || 0;
+    const mediaId = video.url ? finder.identity(video.url) : '';
+    const encLimit = state.encLimits.get(video.id)
+      || (mediaId && state.encLimits.get(mediaId))
+      || (Number(video.encLimit) || 0)
+      || (prev && prev.encLimit)
+      || 0;
+    const headerPlain = state.plainIds.has(video.id) || (mediaId && state.plainIds.has(mediaId));
+    const nextEncrypted = deriveEncrypted(video, prev, encLimit, headerPlain);
     if (prev) {
-      // 地址里的 token 会变，新的更新更好；标题/密钥/画质缺的补上
+      // 地址里的 token 会变，新的更新更好；标题/密钥/画质/加密状态缺的补上
       let updated = false;
       if (video.url && video.url !== prev.url) { prev.url = video.url; updated = true; }
       prev.at = Date.now();
@@ -510,9 +567,10 @@ function ingest(result) {
         updated = true;
       }
       if (encLimit && encLimit !== prev.encLimit) { prev.encLimit = encLimit; updated = true; }
+      if (nextEncrypted !== prev.encrypted) { prev.encrypted = nextEncrypted; updated = true; }
       if (updated) changed = true;
     } else {
-      state.videos.set(video.id, Object.assign({}, video, { encLimit, at: Date.now() }));
+      state.videos.set(video.id, Object.assign({}, video, { encLimit, encrypted: nextEncrypted, at: Date.now() }));
       changed = true;
     }
   }
@@ -614,17 +672,20 @@ function installCapture() {
         if (removed) out.responseHeaders = kept;
       }
 
-      // X-enclen：加密长度，按媒体身份记下来
-      const encLen = Number(headerValue(headers, 'x-enclen')) || 0;
-      if (encLen > 0) {
-        const id = finder.identity(url);
-        if (state.encLimits.get(id) !== encLen) {
+      // X-enclen：加密长度，按媒体身份记下来（>0 为加密，显式 0 为未加密）
+      const rawEncLen = headerValue(headers, 'x-enclen').trim();
+      if (rawEncLen !== '') {
+        const encLen = Number(rawEncLen);
+        if (Number.isFinite(encLen) && encLen > 0) {
+          const id = finder.identity(url);
           state.encLimits.set(id, encLen);
-          const video = state.videos.get(id);
-          if (video && video.encLimit !== encLen) {
-            video.encLimit = encLen;
-            emitItems();
-          }
+          state.plainIds.delete(id);
+          syncMediaEncryption(id, encLen, true);
+        } else if (encLen === 0) {
+          const id = finder.identity(url);
+          state.encLimits.delete(id);
+          state.plainIds.add(id);
+          syncMediaEncryption(id, 0, false);
         }
       }
 
@@ -654,7 +715,11 @@ async function cookieHeaderFor(url) {
 }
 
 function encLimitOf(item) {
-  const fromHeader = state.encLimits.get(item && item.id);
+  const mediaId = item && item.url ? finder.identity(item.url) : '';
+  const fromHeader = (item && state.encLimits.get(item.id))
+    || (mediaId && state.encLimits.get(mediaId))
+    || (item && Number(item.encLimit))
+    || 0;
   const configured = Number(app.settings.get('encLimit')) || 0;
   return fromHeader || configured || decrypt.DEFAULT_ENC_LIMIT;
 }
@@ -788,6 +853,10 @@ function measureRemoteSize(url) {
       resolve(value);
     };
     try {
+      if (!/^https?:\/\//i.test(String(url || ''))) {
+        resolve(0);
+        return;
+      }
       const mod = /^http:\/\//i.test(url) ? http : https;
       req = mod.request(url, {
         method: 'GET',
@@ -901,8 +970,8 @@ function dedupeSnifferByToken() {
       seen.set(token, item);
       continue;
     }
-    const prevScore = (prev.decodeKey ? 2 : 0) + (isPlaceholderTitle(prev.title) ? 0 : 1);
-    const nextScore = (item.decodeKey ? 2 : 0) + (isPlaceholderTitle(item.title) ? 0 : 1);
+    const prevScore = (prev.decodeKey ? 3 : 0) + (prev.encrypted === false ? 2 : 0) + (isPlaceholderTitle(prev.title) ? 0 : 1);
+    const nextScore = (item.decodeKey ? 3 : 0) + (item.encrypted === false ? 2 : 0) + (isPlaceholderTitle(item.title) ? 0 : 1);
     const keep = nextScore > prevScore ? item : prev;
     const drop = keep === item ? prev : item;
     state.videos.delete(drop.id);
@@ -988,6 +1057,7 @@ function ingestProbe(text) {
     let updated = false;
     if (!item) {
       const title = desc || PROBE_TITLE_PLACEHOLDER;
+      const specKey = String(variants[0].key || seed).trim();
       ingest({
         videos: [{
           id,
@@ -995,9 +1065,10 @@ function ingestProbe(text) {
           title,
           author: '',
           cover: '',
-          decodeKey: String(variants[0].key || seed),
+          decodeKey: specKey === '0' ? '' : specKey,
           specs: [],
           encLimit: decrypt.DEFAULT_ENC_LIMIT,
+          encrypted: true,
           live: false,
           kind: 'video',
           from: 'sniffer'
@@ -1024,9 +1095,9 @@ function ingestProbe(text) {
     return;
   }
   if (tag !== 'SEED' && tag !== 'PICK') return;
-  const seed = String(parts[1] || '');
+  const seed = String(parts[1] || '').trim();
   const url = String(parts.slice(2).join('\t') || '').trim();
-  if (!seed || !/^https?:\/\//i.test(url)) return;
+  if (!seed || seed === '0' || !/^https?:\/\//i.test(url)) return;
   const title = probeCaptions.get(seed) || PROBE_TITLE_PLACEHOLDER;
   // 页面数据可能已经先按密钥建过这条（地址和密钥相同），那就别再建一条
   let item = state.videos.get(seedItemId(seed)) || keyedItemForToken(mediaTokenOf(url));
@@ -1042,6 +1113,7 @@ function ingestProbe(text) {
         decodeKey: seed,
         specs: [],   // 地址是播放器给的签名地址，原样用
         encLimit: decrypt.DEFAULT_ENC_LIMIT,
+        encrypted: true,
         live: false,
         kind: 'video',
         from: 'sniffer'
@@ -1101,6 +1173,8 @@ function ingestCapturedMedia(media) {
   }
   // 这条视频已经有一条带密钥的条目（页面数据里带的），别再按地址单列一条出来
   if (keyedItemForToken(mediaTokenOf(url))) return;
+  const encLimit = Number(media && media.encLimit) || 0;
+  const encrypted = encLimit > 0 ? true : (media && media.hasEncHeader && encLimit === 0 ? false : null);
   const id = 'sniff:' + finder.identity(url);
   ingest({
     videos: [{
@@ -1111,7 +1185,8 @@ function ingestCapturedMedia(media) {
       cover: '',
       decodeKey: '',
       specs: [],   // 抓到的地址原样用，不去改 X-snsvideoflag
-      encLimit: Number(media.encLimit) || 0,
+      encLimit,
+      encrypted,
       live: false,
       kind: 'video',
       from: 'sniffer'
@@ -1242,34 +1317,67 @@ function startVideoDownload(payload) {
   }, async (job) => {
     job.update({ percent: 0, text: '正在连接视频地址…' });
     const cookie = await cookieHeaderFor(url);
-    const result = await downloadVideo({
-      url,
-      decodeKey,
-      encLimit: encLimitOf(item),
-      filePath,
-      userAgent: UA_DESKTOP,
-      headers: {
-        'User-Agent': UA_DESKTOP,
-        Referer: REFERER,
-        Cookie: cookie || ''
-      },
-      preferredVariant: app.settings.get('streamVariant') || '',
-      signal: job.signal,
-      onProgress: (p) => {
-        job.update({
-          percent: p.percent,
-          received: p.received,
-          total: p.total,
-          speed: p.speed,
-          text: p.percent > 0 ? '下载中' : `已下载 ${Math.round(p.received / 1024)} KB`
-        });
+    let result;
+    try {
+      result = await downloadVideo({
+        url,
+        decodeKey,
+        encLimit: encLimitOf(item),
+        filePath,
+        userAgent: UA_DESKTOP,
+        headers: {
+          'User-Agent': UA_DESKTOP,
+          Referer: REFERER,
+          Cookie: cookie || ''
+        },
+        preferredVariant: app.settings.get('streamVariant') || '',
+        signal: job.signal,
+        onProgress: (p) => {
+          job.update({
+            percent: p.percent,
+            received: p.received,
+            total: p.total,
+            speed: p.speed,
+            text: p.percent > 0 ? '下载中' : `已下载 ${Math.round(p.received / 1024)} KB`
+          });
+        }
+      });
+    } catch (err) {
+      if (err && err.code === 'MISSING_KEY') {
+        const current = state.videos.get(item.id);
+        if (current) {
+          const mediaId = current.url ? finder.identity(current.url) : '';
+          state.plainIds.delete(current.id);
+          if (mediaId) state.plainIds.delete(mediaId);
+          if (current.encrypted !== true) {
+            current.encrypted = true;
+            emitItems();
+          }
+        }
       }
-    });
+      throw err;
+    }
 
     if (result.encrypted && result.variant && result.variant !== app.settings.get('streamVariant')) {
       try { app.settings.patch({ streamVariant: result.variant }); } catch (e) { /* ignore */ }
     }
-    if (!result.encrypted) job.update({ text: '这个视频没有加密，已直接保存' });
+    if (!result.encrypted) {
+      const current = state.videos.get(item.id);
+      if (current) {
+        const mediaId = current.url ? finder.identity(current.url) : '';
+        state.encLimits.delete(current.id);
+        if (mediaId) {
+          state.encLimits.delete(mediaId);
+          state.plainIds.add(mediaId);
+        }
+        state.plainIds.add(current.id);
+        let updated = false;
+        if (current.encrypted !== false) { current.encrypted = false; updated = true; }
+        if (current.encLimit) { current.encLimit = 0; updated = true; }
+        if (updated) emitItems();
+      }
+      job.update({ text: '未加密视频（无需密钥），已直接保存' });
+    }
     return {
       path: result.path,
       size: result.size,
@@ -1390,6 +1498,7 @@ module.exports = createApp({
       state.videos.clear();
       state.lives.clear();
       state.encLimits.clear();
+      state.plainIds.clear();
       probeCaptions.clear();
       probeSpecs.clear();
       probeQuals.clear();
